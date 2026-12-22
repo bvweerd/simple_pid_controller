@@ -17,15 +17,21 @@ jobs:
     name: Build ZIP and create GitHub Release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.release.tag_name }}
 
       - name: Get version from tag
         id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          TAG="${{ github.event.release.tag_name }}"
-          echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+          VERSION="${TAG#v}"
+          if ! [[ "$VERSION" =~ ^[0-9A-Za-z.+-]+$ ]]; then
+            echo "Not a usable version: $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Resolve previous tag from the release notes
         id: prev
@@ -56,8 +62,10 @@ jobs:
       # shipped manifest matches the tag. This edit is local to the runner and
       # is never committed back.
       - name: Update version in manifest.json
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          sed -i 's/"version": "[^"]*"/"version": "${{ steps.version.outputs.version }}"/' \
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" \
             custom_components/simple_pid_controller/manifest.json
 
       - name: Create release ZIP
@@ -67,7 +75,7 @@ jobs:
 
       - name: Generate changelog
         id: changelog
-        uses: mikepenz/release-changelog-builder-action@v6
+        uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6 # v6.6
         with:
           # Empty fromTag = keep the action's own "most recent tag" detection.
           fromTag: ${{ steps.prev.outputs.from_tag }}
@@ -97,7 +105,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           # The release already exists (this runs on publish); naming the tag
           # makes it update that one instead of guessing from the ref.

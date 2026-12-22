@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -19,23 +19,18 @@ repos:
       - id: debug-statements
       - id: detect-private-key
 
-  # v3.20.0 and earlier crash on Python 3.14: they call tokenize.cookie_re,
-  # which CPython 3.14 turned into a bytes pattern, giving "cannot use a bytes
-  # pattern on a string-like object". v3.21.2 carries its own string-based
-  # _cookie_re.
   - repo: https://github.com/asottile/pyupgrade
-    rev: v3.21.2
+    rev: v3.22.0
     hooks:
       - id: pyupgrade
         args: [--py313-plus]
 
   - repo: https://github.com/codespell-project/codespell
-    rev: v2.4.1
+    rev: v2.4.3
     hooks:
       - id: codespell
         args:
-          # thirdparty: the isort section names in setup.cfg, not prose.
-          - --ignore-words-list=hass,alot,datas,dof,dur,farenheit,hist,iff,ines,ist,lightsensor,mut,nd,pres,referer,ser,serie,te,technik,thirdparty,ue,uint,visability,wan,wanna,withing
+          - --ignore-words-list=hass,alot,datas,dof,dur,farenheit,hist,iff,ines,ist,lightsensor,mut,nd,pres,referer,ser,serie,te,technik,ue,uint,visability,wan,wanna,withing
           - --skip="./.*,*.csv,*.json"
           - --quiet-level=2
         exclude_types: [csv, json]
@@ -43,14 +38,14 @@ repos:
   # black is deliberately absent: ruff-format below is the formatter, and
   # running both leaves two tools competing over the same files.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.4
+    rev: v0.17.8
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.15.0
+    rev: v2.5.0
     hooks:
       - id: mypy
         # Pin the interpreter: without this, pre-commit builds the hook env
