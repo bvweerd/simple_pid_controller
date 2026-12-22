@@ -18,6 +18,7 @@ from collections import deque
 from dataclasses import dataclass
 from simple_pid import PID
 import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 # Home Assistant 2026.10 replaced voluptuous with probatio, an API-compatible
 # successor, and from then on expects probatio schemas. 2026.9 already ships
@@ -57,6 +58,8 @@ SERVICE_SET_OUTPUT = "set_output"
 ATTR_VALUE = "value"
 ATTR_PRESET = "preset"
 PRESET_OPTIONS = ["zero_start", "last_known_value", "startup_value"]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SET_OUTPUT_SCHEMA = cv.make_entity_service_schema(
     {
@@ -200,6 +203,74 @@ class PIDDeviceHandle:
         return None
 
 
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the action; it must exist while no controller is loaded."""
+
+    async def async_set_output(call: ServiceCall) -> None:
+        entity_id: str | list[str] | None = call.data.get(ATTR_ENTITY_ID)
+        if entity_id is None:
+            raise HomeAssistantError("entity_id is required")
+        if isinstance(entity_id, list):
+            if len(entity_id) != 1:
+                raise HomeAssistantError("Exactly one entity_id is required")
+            entity_id = entity_id[0]
+        preset: str | None = call.data.get(ATTR_PRESET)
+        value: float | None = call.data.get(ATTR_VALUE)
+
+        ent = er.async_get(hass).async_get(entity_id)
+        if ent is None or ent.config_entry_id is None or ent.platform != DOMAIN:
+            raise HomeAssistantError(f"{entity_id} is not a PID controller output")
+        config_entry = hass.config_entries.async_get_entry(ent.config_entry_id)
+        # Not every unloaded entry has the attribute at all.
+        data: MyData | None = getattr(config_entry, "runtime_data", None)
+        if data is None or data.coordinator is None:
+            raise HomeAssistantError("PID controller not loaded")
+        dev_handle = data.handle
+        coordinator = data.coordinator
+        out_min = dev_handle.get_number("output_min")
+        out_max = dev_handle.get_number("output_max")
+        if out_min is None or out_max is None:
+            raise HomeAssistantError("Output Min or Output Max not available")
+
+        target: float
+        if value is not None and preset is None:
+            # Written this way round so that NaN is rejected as well.
+            if not out_min <= value <= out_max:
+                raise HomeAssistantError(
+                    f"Value {value} out of range {out_min}-{out_max}"
+                )
+            target = value
+        elif preset is not None and value is None:
+            if preset == "zero_start":
+                target = 0.0
+            elif preset == "last_known_value":
+                target = dev_handle.last_known_output or 0.0
+            else:
+                target = dev_handle.get_number("starting_output") or 0.0
+            target = max(out_min, min(out_max, target))
+        else:
+            raise HomeAssistantError("Either preset or value required")
+
+        dev_handle.last_known_output = target
+        if dev_handle.pid.auto_mode:
+            dev_handle.pid.set_auto_mode(False)
+            dev_handle.pid.set_auto_mode(True, target)
+            coordinator.async_set_updated_data(target)
+            await coordinator.async_request_refresh()
+        else:
+            coordinator.async_set_updated_data(target)
+            # Update the internal PID output when in manual mode so that
+            # future calls to the controller return the newly set target.
+            # simple_pid exposes no public setter for this, hence the
+            # private attribute.
+            dev_handle.pid._last_output = target  # type: ignore[attr-defined]
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_OUTPUT, async_set_output, schema=SET_OUTPUT_SCHEMA
+    )
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Simple PID Controller from a config entry."""
 
@@ -214,72 +285,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     handle = PIDDeviceHandle(hass, entry)
     entry.runtime_data = MyData(handle=handle)
 
-    if not hass.services.has_service(DOMAIN, SERVICE_SET_OUTPUT):
-
-        async def async_set_output(call: ServiceCall) -> None:
-            entity_id: str | list[str] | None = call.data.get(ATTR_ENTITY_ID)
-            if entity_id is None:
-                raise HomeAssistantError("entity_id is required")
-            if isinstance(entity_id, list):
-                if len(entity_id) != 1:
-                    raise HomeAssistantError("Exactly one entity_id is required")
-                entity_id = entity_id[0]
-            preset: str | None = call.data.get(ATTR_PRESET)
-            value: float | None = call.data.get(ATTR_VALUE)
-
-            ent = er.async_get(hass).async_get(entity_id)
-            if ent is None or ent.config_entry_id is None or ent.platform != DOMAIN:
-                raise HomeAssistantError(f"{entity_id} is not a PID controller output")
-            config_entry = hass.config_entries.async_get_entry(ent.config_entry_id)
-            # Not every unloaded entry has the attribute at all.
-            data: MyData | None = getattr(config_entry, "runtime_data", None)
-            if data is None or data.coordinator is None:
-                raise HomeAssistantError("PID controller not loaded")
-            dev_handle = data.handle
-            coordinator = data.coordinator
-            out_min = dev_handle.get_number("output_min")
-            out_max = dev_handle.get_number("output_max")
-            if out_min is None or out_max is None:
-                raise HomeAssistantError("Output Min or Output Max not available")
-
-            target: float
-            if value is not None and preset is None:
-                # Written this way round so that NaN is rejected as well.
-                if not out_min <= value <= out_max:
-                    raise HomeAssistantError(
-                        f"Value {value} out of range {out_min}-{out_max}"
-                    )
-                target = value
-            elif preset is not None and value is None:
-                if preset == "zero_start":
-                    target = 0.0
-                elif preset == "last_known_value":
-                    target = dev_handle.last_known_output or 0.0
-                else:
-                    target = dev_handle.get_number("starting_output") or 0.0
-                target = max(out_min, min(out_max, target))
-            else:
-                raise HomeAssistantError("Either preset or value required")
-
-            dev_handle.last_known_output = target
-            if dev_handle.pid.auto_mode:
-                dev_handle.pid.set_auto_mode(False)
-                dev_handle.pid.set_auto_mode(True, target)
-                coordinator.async_set_updated_data(target)
-                await coordinator.async_request_refresh()
-            else:
-                coordinator.async_set_updated_data(target)
-                # Update the internal PID output when in manual mode so that
-                # future calls to the controller return the newly set target.
-                # simple_pid exposes no public setter for this, hence the
-                # private attribute.
-                dev_handle.pid._last_output = target  # type: ignore[attr-defined]
-
-        hass.services.async_register(
-            DOMAIN, SERVICE_SET_OUTPUT, async_set_output, schema=SET_OUTPUT_SCHEMA
-        )
-
-    # register updatelistener for optionsflow
+    # Reload when the options change
     entry.async_on_unload(entry.add_update_listener(_async_update_options_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -290,8 +296,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         entry.runtime_data = None
-        if not hass.config_entries.async_entries(DOMAIN):
-            hass.services.async_remove(DOMAIN, SERVICE_SET_OUTPUT)
     return unload_ok
 
 
