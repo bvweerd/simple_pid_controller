@@ -80,6 +80,16 @@ def test_get_input_sensor_value_invalid(hass, config_entry):
     assert handle.get_input_sensor_value() is None
 
 
+def test_invalid_input_is_logged_once_per_outage(hass, config_entry, caplog):
+    """The value is read every sample, so a broken sensor must not flood the log."""
+    handle = PIDDeviceHandle(hass, config_entry)
+    handle.sensor_entity_id = "sensor.pid_entry_test"
+    for state in ("nan", "nan", "21.5", "nan"):
+        hass.states.async_set(handle.sensor_entity_id, state)
+        handle.get_input_sensor_value()
+    assert caplog.text.count("has the invalid value") == 2
+
+
 @pytest.mark.parametrize("state", ["unknown", "unavailable"])
 async def test_get_switch_returns_true_when_state_unavailable(
     hass, config_entry, state

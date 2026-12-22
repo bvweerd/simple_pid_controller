@@ -127,6 +127,7 @@ class PIDDeviceHandle:
         # (P, I, D) until the first PID run replaces it with (P, I, D, I delta).
         self.last_contributions: tuple[float | None, ...] = (None, None, None)
         self.last_known_output: float | None = None
+        self._input_invalid = False
 
         self.input_history: deque[float] = deque(maxlen=10)
         self.output_history: deque[float | None] = deque(maxlen=10)
@@ -193,12 +194,14 @@ class PIDDeviceHandle:
         state = self.hass.states.get(self.sensor_entity_id)
         if state and state.state not in ("unknown", "unavailable"):
             value = _to_float(state.state)
-            if value is None:
+            if value is None and not self._input_invalid:
+                # Once per outage; this runs every sample.
                 _LOGGER.warning(
                     "Sensor %s has the invalid value '%s'. PID calculation skipped",
                     self.sensor_entity_id,
                     state.state,
                 )
+            self._input_invalid = value is None
             return value
         return None
 
