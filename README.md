@@ -1,327 +1,131 @@
 # Simple PID Controller
 
-> The Simple PID Controller is a Home Assistant integration for real-time PID control with UI-based tuning and diagnostics.
+A Home Assistant integration that runs a PID controller on any numeric entity, with live tuning and diagnostics in the UI. It is built on [simple-pid](https://simple-pid.readthedocs.io/en/latest/user_guide.html).
 
----
+![Example of the PID output following a setpoint](assets/pid_example_graph.png)
 
-## 📚 Table of Contents
-- [Features](#features)
 - [Installation](#installation)
-  - [Marketplace (Recommended)](#marketplace-recommended)
-  - [HACS (2026.10 and older)](#hacs-202610-and-older)
-  - [Manual Installation](#manual-installation)
-  - [Removal Instructions](#removal-instructions)
 - [Configuration](#configuration)
-- [Terminology](#terminology)
-- [Sending the Output to a Device](#sending-the-output-to-a-device)
-- [Customizing the Unit of Measurement](#customizing-the-unit-of-measurement)
-- [Entities Overview](#entities-overview)
-- [PID Tuning Guide](#pid-tuning-guide)
-  - [Manual Tuning](#1-manual-trial--error)
-  - [Ziegler–Nichols Method](#2-zieglernichols-method)
-- [More details and extended documentation](#extended-documentation)
-- [Example PID Graph](#example-pid-graph)
-- [Support & Development](#support--development)
-- [Service Actions](#service-actions)
+- [Entities](#entities)
+- [Sending the output to a device](#sending-the-output-to-a-device)
+- [Setting the output yourself](#setting-the-output-yourself)
+- [Tuning](#tuning)
+- [Unit of measurement](#unit-of-measurement)
 
+## Installation
 
----
-
-## ✨ Features
-
-- **Live PID tuning** via Number entities.
-- **Diagnostics** for P, I, and D terms (optional).
-- **Switch** to toggle auto mode and proportional-on-measurement.
-- **Configurable** output limits, setpoint, and sample time.
-
-### Included Entities
-
-| Platform | Entity                    | Purpose                                 |
-|----------|---------------------------|-----------------------------------------|
-| Sensor   | `PID Output`              | Current controller output as percentage |
-| Sensor   | `PID P Contribution`      | Proportional term value (diagnostic)    |
-| Sensor   | `PID I Contribution`      | Integral term value (diagnostic)        |
-| Sensor   | `PID D Contribution`      | Derivative term value (diagnostic)      |
-| Number   | `Kp`, `Ki`, `Kd`          | PID gain parameters                     |
-| Number   | `Setpoint`                | Desired target value                    |
-| Number   | `Output Min` / `Max`      | Controller output limits                |
-| Number   | `Sample Time`             | PID evaluation interval                 |
-| Switch   | `Auto Mode`               | Toggle automatic control                |
-| Switch   | `Proportional on Measurement` | Change proportional mode         |
-| Switch   | `Windup Protection`       | Toggle windup protection                |
-
-
-> 💡 All entities are editable via the UI in **Settings > Devices & Services > [Your Controller] > Options**.
-
----
-
-## 🔧 Installation
+Requires Home Assistant 2026.2 or newer.
 
 <!-- ha-marketplace:exclude-start -->
-### Marketplace (Recommended)
+**Marketplace (Home Assistant 2026.11+):** open **Settings > Marketplace**, search for **Simple PID Controller** and select **Install**. An existing HACS installation is migrated automatically.
 
-On Home Assistant 2026.11 or later:
+**HACS (2026.10 and older):** search for **Simple PID Controller** in HACS, download it and restart Home Assistant.
 
-1. Navigate to **Settings > Marketplace**
-2. Search for **Simple PID Controller** and select **Install**
-
-Installed through HACS before upgrading to 2026.11? Nothing to do: the installation is migrated to the Marketplace automatically.
-
-### HACS (2026.10 and older)
-
-1. In Home Assistant UI, navigate to **HACS > Integrations**
-2. Search for **Simple PID Controller** and download it
-3. Restart Home Assistant
-
-### Manual Installation
-
-1. Download or clone this repository
-2. Copy `simple_pid_controller` to `/config/custom_components/`
-3. Restart Home Assistant
+**Manual:** copy `custom_components/simple_pid_controller` to `/config/custom_components/` and restart Home Assistant.
 
 <!-- ha-marketplace:exclude-end -->
 
-### Removal Instructions
-To remove the Simple PID Controller, navigate to **Settings > Devices & Services**, select **Simple PID Controller**, and click **Delete**. If installed manually, delete the `custom_components/simple_pid_controller` directory and restart Home Assistant.
+**Removal:** go to **Settings > Devices & Services > Simple PID Controller** and delete the entry. After a manual installation, also delete the folder and restart.
 
----
+## Configuration
 
-## ⚙️ Configuration
-The controller is configured through the UI using the Config Flow {% term config_flow %}.
+Go to **Settings > Devices & Services > Add Integration > Simple PID Controller** and enter:
 
-1. Go to **Settings > Devices & Services**
-2. Click **Add Integration** and choose **Simple PID Controller**
-3. Enter:
-   - **Name**: e.g., "Heater Controller"
-   - **Input entity (PV)**: the measured value to control, e.g. `sensor.living_room_temperature`. A `sensor`, `number` or `input_number` with a numeric state can be used; entities of a PID controller itself cannot.
-4. Submit and finish setup
+- **Name**, for example "Heater controller".
+- **Input entity (PV)**: the measured value to control, such as `sensor.living_room_temperature`. A `sensor`, `number` or `input_number` with a numeric state; entities of a PID controller itself cannot be used.
+- **Minimum/Maximum Input Range**: the range of `Setpoint`.
+- **Minimum/Maximum Output Range**: the range of `Output Min`, `Output Max` and `Startup Value`.
 
-**Default Range:**
-The controller’s setpoint range defaults to **0.0 – 100.0**. To customize this range, select the integration in **Settings > Devices & Services**, click **Options**, adjust **Minimum Input Range** and **Maximum Input Range**, and save. **Minimum/Maximum Output Range** set the range of the `Output Min`, `Output Max` and `Startup Value` sliders in the same way.
+The ranges default to 0–100. Change them, the input entity or the step size of each number later with **Configure**; this restarts the controller in its start mode.
 
----
+## Entities
 
-## 📖 Terminology
+| Entity | Purpose |
+|---|---|
+| `PID Output` | The calculated output (CV, *u*) |
+| `Setpoint` | Target for the input (SP, *w*) |
+| `Kp`, `Ki`, `Kd` | Gains. Use negative gains when a higher output lowers the input, as with cooling |
+| `Output Min`, `Output Max` | Limits of the output |
+| `Sample Time` | Seconds between calculations, 10 by default |
+| `Auto Mode` | Off: the output holds its value |
+| `PID Start Mode`, `Startup Value` | Where the output starts when the controller starts or `Auto Mode` is switched on: `Zero start`, `Last known value` or `Startup value`, within the limits |
+| `Proportional on Measurement` | Bases the P term on the change of the input instead of on the error |
+| `Windup Protection` | Keeps the integral within the output limits |
+| `P/I/D contribution`, `I delta`, `Error`, `Actual Sample Time` | Diagnostics, disabled by default. `Error` shows input − setpoint, the opposite of the usual control error *e = w − y* |
 
-The labels in the integration use everyday names. In control engineering the same signals have standard names and symbols:
+The controller calculates every `Sample Time`, and also when one of its settings changes. When the input is unavailable or not a number, `PID Output` becomes unavailable and the calculation resumes once the input is back.
 
-| In this integration        | Technical term                   | Abbreviation | Symbol |
-|----------------------------|----------------------------------|--------------|--------|
-| `Setpoint`                 | Setpoint / reference             | SP           | *w*    |
-| Input entity               | Process variable / feedback      | PV           | *y*    |
-| `PID Output`               | Control output / manipulated variable | CV / MV | *u*    |
-| Setpoint − input           | Control error                    | e            | *e = w − y* |
+## Sending the output to a device
 
----
-
-## 🔌 Sending the Output to a Device
-
-The controller only calculates the control output (`PID Output` sensor); it does not drive a device itself. To pass the output on to a `number`, `input_number` or `climate` entity, use the bundled automation blueprint:
+The controller only calculates; it does not drive a device. This automation blueprint passes the output on to a `number`, `input_number` or `climate` entity:
 
 [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbvweerd%2Fsimple_pid_controller%2Fblob%2Fdev%2Fblueprints%2Fautomation%2Fsimple_pid_controller%2Fpid_output_to_entity.yaml)
 
-Or import it manually under **Settings > Automations & Scenes > Blueprints > Import Blueprint** with this URL:
+Or import it by URL:
 
 ```
 https://github.com/bvweerd/simple_pid_controller/blob/dev/blueprints/automation/simple_pid_controller/pid_output_to_entity.yaml
 ```
 
-Then create an automation from it and choose the PID Output sensor (the one ending in `_pid_output`, not a P/I/D contribution sensor) and the target entity. The blueprint:
+Create an automation from it and choose the sensor ending in `_pid_output` and the target entity. It sends every change, clamped to the target's own minimum and maximum, and sends nothing while the output is unknown or the target unavailable.
 
-- sends every change of the output to the target (`number.set_value`, `input_number.set_value`, or `climate.set_temperature` for a climate entity);
-- clamps the value to the target's own minimum and maximum;
-- sends nothing while the output is unknown (e.g. Auto Mode off) or the target is unavailable.
+> [!WARNING]
+> When the input sensor fails, nothing is sent and **the device keeps its last value**: a heater at 100 % stays at 100 %. If that can do harm, add an automation that switches the device to a safe value when `PID Output` becomes unavailable, and rely on the device's own protection. A sensor that hangs on an old value is not detected either.
 
-> **Note:** With a climate entity the PID output becomes the thermostat's target temperature, so the thermostat's own control loop still runs underneath (cascade control). Tune the PID with that in mind. Only thermostats with a single target temperature are supported: nothing is sent to a thermostat in `heat_cool` mode, which needs a low and a high setpoint.
+For a climate entity the output becomes the target temperature, so the thermostat's own control loop still runs underneath (cascade control). Only thermostats with a single target temperature are supported, not `heat_cool` mode.
 
-Need something else, such as rounding or a deadband? Take control of the automation in the UI and adjust it.
+## Setting the output yourself
 
----
-
-## 🏷️ Customizing the Unit of Measurement
-
-The PID output sensor has no fixed unit of measurement, because the output value depends entirely on your application (e.g. %, °C, A, W). Per Home Assistant architecture, units cannot be configured inside the integration itself — instead, use one of the approaches below.
-
-### Option 1: customize.yaml
-
-Add a device class and unit to the entity directly. This works for the PID output sensor and for number entities such as `Setpoint`.
-
-**`configuration.yaml`**
-```yaml
-homeassistant:
-  customize: !include customize.yaml
-```
-
-**`customize.yaml`**
-```yaml
-sensor.my_pid_controller_pid_output:
-  device_class: temperature
-  unit_of_measurement: "°C"
-
-number.my_pid_controller_setpoint:
-  device_class: temperature
-  unit_of_measurement: "°C"
-```
-
-> **Note:** Only set `device_class` to a value that matches the physical meaning of the output. Using a wrong device class can affect history graphs and unit conversions.
-
-### Option 2: Template sensor
-
-Use a template sensor to wrap the PID output with any unit and label you need. This is useful when you want a clean, named entity without modifying the raw output entity.
-
-**`configuration.yaml`** (or your `template:` block):
-```yaml
-template:
-  - sensor:
-      - name: "Heater setpoint output"
-        unit_of_measurement: "°C"
-        device_class: temperature
-        state_class: measurement
-        state: "{{ states('sensor.my_pid_controller_pid_output') | float(0) | round(2) }}"
-```
-
----
-
-## 📊 Entities Overview
-
-| Platform | Entity Suffix                 | Description                                        |
-|----------|-------------------------------|----------------------------------------------------|
-| Sensor   | `PID Output`                  | Current controller output (%).                     |
-| Sensor   | `PID P/I/D Contribution`      | Diagnostic terms. Disabled by default.             |
-| Number   | `Kp`, `Ki`, `Kd`              | PID gains.                                         |
-| Number   | `Setpoint`                    | Desired system target.                             |
-| Number   | `Output Min` / `Output Max`   | Min/max control limits.                            |
-| Number   | `Sample Time`                 | PID evaluation rate in seconds.                    |
-| Switch   | `Auto Mode`                   | Enable/disable PID automation.                     |
-| Switch   | `Proportional on Measurement` | Use measurement instead of error for P term.       |
-| Switch   | `Windup Protection`           | Toggle windup protection                           |
-
----
-
-## 🎯 PID Tuning Guide
-
-A PID controller continuously corrects the difference between a **setpoint** (SP, *w*) and **measured value** (PV, *y*) by adjusting its **output** (CV, *u*) using:
-
-- **P (Proportional)**: reacts to present error
-- **I (Integral)**: compensates for past error
-- **D (Derivative)**: predicts future error trends
-
-<details>
-<summary><strong>1. Manual (Trial & Error)</strong></summary>
-
-1. Set `Ki` and `Kd` to 0
-2. Start with small `Kp` (e.g., 1.0)
-3. Increase `Kp` until oscillations appear
-4. Halve that `Kp` value
-5. Increase `Ki` to reduce steady-state error
-6. Add `Kd` to smooth out oscillations
-
-</details>
-
-<details>
-<summary><strong>2. Ziegler–Nichols Method</strong></summary>
-
-1. Set `Ki = 0`, `Kd = 0`, increase `Kp` until sustained oscillations
-2. Measure:
-   - **Ku** = critical gain
-   - **Pu** = oscillation period
-3. Apply:
-   - `Kp = 0.6 × Ku`
-   - `Ki = 1.2 × Ku / Pu`
-   - `Kd = 0.075 × Ku × Pu`
-
-</details>
-
-### Common pitfalls with the I term
-
-Several reported issues stem from the interaction between the **integral term** and the controller's configured limits. Keep the following points in mind when tuning:
-
-- **Integral sensor shows the clamped output** – The integration exposes a diagnostic entity for the I contribution. When `Output Min`/`Output Max` are set, the value you see in the UI is the clamped contribution after limits are applied. This means that with `Ki = 0` the integral value will simply remain at the boundary (e.g. `Output Min = 3` results in `I = 3`). This is expected behaviour and not a sign that the integral is "stuck".
-- **Choose a suitable start value** – When the controller is initialised it sets the integral term to the configured start value, but still clamps it within your `Output Min`/`Output Max` range. If you want the controller to begin from `0`, select the **PID Start Value** option `zero_start` (or call the `simple_pid_controller.set_output` service with the `preset` parameter) and temporarily widen the output range if needed. Otherwise the integral will be forced to the lowest allowed value.
-- **Ki must be non-zero to change the integral** – Setting `Ki = 0` effectively freezes the integral term. Use a small but non-zero value if you need the controller to move away from the clamp over time. You can combine this with **Windup Protection** (toggle entity) to prevent large overshoots once the setpoint is reached.
-
-If your process requires a non-zero minimum output (for example, EV charging currents that must stay above 6 A), start your tuning with:
-
-1. `PID Start Value = zero_start` so the controller can compute from a neutral baseline.
-2. A modest proportional gain (`Kp`) that does not immediately drive the output below the minimum.
-3. A small integral gain (`Ki`) to let the controller move away from the clamped value without causing overshoot.
-
-These steps help avoid the "integral stuck at minimum" effect while keeping the controller within the bounds your hardware requires.
-
----
-
-### How it works in practice
-
-1. **Initialization**
-   - On startup (or when options change), we set up a single `sample_time` value (in seconds).
-   - We register a periodic callback with Home Assistant’s scheduler (`async_track_time_interval` or `DataUpdateCoordinator`) using that same `sample_time`.
-
-2. **Coordinator Tick**
-   - Every `sample_time` seconds, Home Assistant’s scheduler invokes our update method.
-   - We immediately read the current process variable (e.g. temperature sensor) and pass it to the PID logic.
-
-3. **PID Logic & Output**
-   - The PID algorithm calculates the Proportional, Integral, and Derivative terms and publishes the result in the `PID Output` sensor. An automation (for example the [bundled blueprint](#sending-the-output-to-a-device)) passes it on to your device.
-
-4. **Adjusting Sample Time**
-   - Changing `sample_time` in your integration options takes effect at the end of the current interval—no Home Assistant restart is required.
-   - On the next tick, the coordinator will use the new interval.
-
----
-
-## 📚 Extended documentation
-
-The integration is based on simple-pid [https://pypi.org/project/simple-pid/](https://pypi.org/project/simple-pid/)
-
-Read the user guide here: [https://simple-pid.readthedocs.io/en/latest/user_guide.html#user-guide](https://simple-pid.readthedocs.io/en/latest/user_guide.html#user-guide)
-
----
-
-## 📈 Example PID Graph
-
-Here's an example output showing the controller responding to a setpoint:
-
-![Example PID Output](assets/pid_example_graph.png)
-
----
-
-## 🛠️ Support & Development
-
-- **GitHub Repository**: [https://github.com/bvweerd/simple_pid_controller](https://github.com/bvweerd/simple_pid_controller)
-- **Issues & Bugs**: [Report here](https://github.com/bvweerd/simple_pid_controller/issues)
-
----
-
-## 🔧 Service Actions
-The integration provides a `simple_pid_controller.set_output` service to adjust the controller output directly.
-
-### `simple_pid_controller.set_output`
-| Field | Description |
-|-------|-------------|
-| `entity_id` | PID output sensor entity to control (may be provided via `target`) |
-| `preset` | Optional preset: `zero_start`, `last_known_value`, or `startup_value` |
-| `value` | Optional manual value between configured `Output Min` and `Output Max` |
-
-- When **Auto Mode** is off, the last output value is updated to the chosen value.
-- When **Auto Mode** is on, the PID restarts from the new value and the coordinator refreshes.
-- Exactly one PID output sensor entity must be targeted.
-
-Example using `target`:
-
-```yaml
-service: simple_pid_controller.set_output
-target:
-  entity_id: sensor.spid_x_pid_output
-data:
-  value: 200
-```
-
-Example using `target`:
+The action `simple_pid_controller.set_output` takes one PID Output sensor, and either a `value` between `Output Min` and `Output Max` or a `preset`: `zero_start`, `last_known_value` or `startup_value`.
 
 ```yaml
 action: simple_pid_controller.set_output
 target:
-  entity_id: sensor.spid_x_pid_output
+  entity_id: sensor.heater_controller_pid_output
 data:
-  value: 200
+  value: 20
 ```
+
+With `Auto Mode` on, the controller continues from this value; with it off, the output stays there.
+
+## Tuning
+
+**P** reacts to the present error, **I** removes the error that remains, **D** damps fast changes.
+
+**By trial and error**
+
+1. Set `Ki` and `Kd` to 0 and start with a small `Kp`, such as 1.
+2. Raise `Kp` until the input oscillates, then halve it.
+3. Raise `Ki` until the remaining error disappears.
+4. Add some `Kd` if it overshoots.
+
+**Ziegler–Nichols:** with `Ki` and `Kd` at 0, raise `Kp` until the oscillation is sustained. With that gain *Ku* and the period *Pu* in seconds: `Kp = 0.6 × Ku`, `Ki = 1.2 × Ku / Pu`, `Kd = 0.075 × Ku × Pu`.
+
+**The I term seems stuck at a limit.** With windup protection the integral stays within `Output Min` and `Output Max`, also at the start: with a minimum of 3 it cannot be below 3, and with `Ki = 0` it stays there. That is expected. For a device with a minimum above zero, such as an EV charger that needs 6 A, use a modest `Kp` and a small, non-zero `Ki`.
+
+## Unit of measurement
+
+`PID Output` has no unit, because it depends on the application. Set one in `customize.yaml`:
+
+```yaml
+sensor.heater_controller_pid_output:
+  device_class: temperature
+  unit_of_measurement: "°C"
+```
+
+Or make a separate template sensor:
+
+```yaml
+template:
+  - sensor:
+      - name: "Heater output"
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.heater_controller_pid_output') }}"
+        availability: "{{ has_value('sensor.heater_controller_pid_output') }}"
+```
+
+## Support
+
+[Report a bug or request a feature](https://github.com/bvweerd/simple_pid_controller/issues). Download the diagnostics from the integration page and attach them.
