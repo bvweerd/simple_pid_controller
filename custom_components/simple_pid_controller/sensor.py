@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
@@ -16,7 +17,7 @@ from homeassistant.core import Event, EventStateChangedData, HomeAssistant, call
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from datetime import timedelta
 from time import perf_counter
@@ -52,7 +53,17 @@ async def async_setup_entry(
     handle.last_known_output = None
 
     async def update_pid() -> float | None:
-        """Update the PID output using current sensor and parameter values."""
+        """Update the PID output, remembering whether the update was skipped."""
+        try:
+            output = calculate()
+        except ValueError:
+            handle.interrupted = True
+            raise
+        handle.interrupted = False
+        return output
+
+    def calculate() -> float | None:
+        """Calculate the PID output from the current sensor and parameter values."""
         input_value = handle.get_input_sensor_value()
         if input_value is None:
             raise ValueError("Input sensor not available")
@@ -77,7 +88,15 @@ async def async_setup_entry(
         # None here. Feeding that into the controller fails much deeper, with
         # an error that no longer points at the entity that is actually
         # missing.
-        if kp is None or ki is None or kd is None or setpoint is None:
+        # Without its limits the controller would run unlimited.
+        if (
+            kp is None
+            or ki is None
+            or kd is None
+            or setpoint is None
+            or out_min is None
+            or out_max is None
+        ):
             raise ValueError("PID parameters not available")
 
         # adapt PID settings
@@ -122,7 +141,22 @@ async def async_setup_entry(
 
         handle.sample_time_history.append(handle.last_measured_sample_time)
 
-        output = handle.pid(input_value)
+        if handle.interrupted and handle.pid.auto_mode:
+            # Count one interval, not the whole outage: the integral would
+            # otherwise jump by error * Ki * outage. The input may have moved
+            # a lot meanwhile, which is no reason for a derivative kick.
+            if not p_on_m:
+                handle.pid._last_input = None  # type: ignore[attr-defined]
+            interval = coordinator.update_interval
+            output = handle.pid(
+                input_value, dt=interval.total_seconds() if interval else None
+            )
+        else:
+            output = handle.pid(input_value)
+        # Without windup protection the integral is free, but the output still
+        # has to stay within Output Min and Output Max.
+        if output is not None:
+            output = max(out_min, min(out_max, output))
 
         # save last know output
         handle.last_known_output = output
@@ -294,12 +328,24 @@ class PIDOutputSensor(
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        # The state is "unavailable" when the input was unavailable at shutdown,
+        # so the last real output is stored next to it.
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            stored = extra.as_dict().get("last_known_output")
+            if isinstance(stored, (int, float)) and math.isfinite(stored):
+                self._handle.last_known_output = float(stored)
+                return
         if (state := await self.async_get_last_state()) is not None:
             try:
                 value = float(state.state)
-                self._handle.last_known_output = value
             except (ValueError, TypeError):
-                self._handle.last_known_output = 0.0
+                value = 0.0
+            self._handle.last_known_output = value if math.isfinite(value) else 0.0
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Store the last output for the start mode "Last known value"."""
+        return RestoredExtraData({"last_known_output": self._handle.last_known_output})
 
     @property
     def native_value(self) -> float | None:

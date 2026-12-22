@@ -162,20 +162,16 @@ class PIDControllerOptionsFlowHandler(OptionsFlow):
     ) -> ConfigFlowResult:
         """Manage the options form and save user input."""
 
-        # Pre-fill form with existing options or sensible defaults
-        current_sensor = self.config_entry.options.get(
-            CONF_SENSOR_ENTITY_ID
-        ) or self.config_entry.data.get(CONF_SENSOR_ENTITY_ID)
-        current_input_min = self.config_entry.options.get(
-            CONF_INPUT_RANGE_MIN, DEFAULT_INPUT_RANGE_MIN
-        )
-        current_input_max = self.config_entry.options.get(
-            CONF_INPUT_RANGE_MAX, DEFAULT_INPUT_RANGE_MAX
-        )
-        current_output_min = self.config_entry.options.get(
+        # Pre-fill the form. Until the options are saved for the first time the
+        # values are those entered when the controller was added.
+        current = {**self.config_entry.data, **self.config_entry.options}
+        current_sensor = current.get(CONF_SENSOR_ENTITY_ID)
+        current_input_min = current.get(CONF_INPUT_RANGE_MIN, DEFAULT_INPUT_RANGE_MIN)
+        current_input_max = current.get(CONF_INPUT_RANGE_MAX, DEFAULT_INPUT_RANGE_MAX)
+        current_output_min = current.get(
             CONF_OUTPUT_RANGE_MIN, DEFAULT_OUTPUT_RANGE_MIN
         )
-        current_output_max = self.config_entry.options.get(
+        current_output_max = current.get(
             CONF_OUTPUT_RANGE_MAX, DEFAULT_OUTPUT_RANGE_MAX
         )
 

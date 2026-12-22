@@ -28,7 +28,7 @@ def test_get_number_various_states(
     monkeypatch, hass, config_entry, state_value, expected
 ):
     """Cover lines 45–54 of get_number."""
-    # 1) Stel een fake entity in de state machine
+    # 1) Put a fake entity in the state machine
     fake_eid = "number.pid_entry_test"
     hass.states.async_set(fake_eid, state_value)
 
@@ -44,7 +44,7 @@ def test_get_number_various_states(
 
 def test_get_number_no_entity(monkeypatch, hass, config_entry):
     """If _get_entity_id is None, get_number should be None."""
-    # Mock registry zonder entity
+    # Mock registry without an entity
     monkeypatch.setattr(er, "async_get", lambda hass_: DummyRegistry(None))
 
     handle = PIDDeviceHandle(hass, config_entry)
@@ -54,15 +54,15 @@ def test_get_number_no_entity(monkeypatch, hass, config_entry):
 def test_get_switch_on_off(monkeypatch, hass, config_entry):
     """Cover on/off in get_switch."""
     fake_entity = "switch.pid_entry_test"
-    # Force _get_entity_id terug te geven
+    # Make _get_entity_id return the fake entity
     handle = PIDDeviceHandle(hass, config_entry)
     monkeypatch.setattr(handle, "_get_entity_id", lambda platform, key: fake_entity)
 
-    # Eerst “on” → True
+    # First “on” → True
     hass.states.async_set(fake_entity, "on")
     assert handle.get_switch("any_key") is True
 
-    # Dan “off” → False
+    # Then “off” → False
     hass.states.async_set(fake_entity, "off")
     assert handle.get_switch("any_key") is False
 
@@ -84,7 +84,7 @@ def test_get_input_sensor_value_invalid(hass, config_entry):
 async def test_get_switch_returns_true_when_state_unavailable(
     hass, config_entry, state
 ):
-    """Regel 79: get_switch returns True if state 'unknown' or 'unavailable'."""
+    """get_switch returns True if state 'unknown' or 'unavailable'."""
     fake_entity = f"switch.{config_entry.entry_id}_test_key"
     handle = PIDDeviceHandle(hass, config_entry)
     # Force existence of entity_id
@@ -95,7 +95,7 @@ async def test_get_switch_returns_true_when_state_unavailable(
 
 
 async def test_get_switch_returns_true_when_no_entity_configured(hass, config_entry):
-    """Regel 74: get_switch must return True if _get_entity_id None."""
+    """get_switch must return True if _get_entity_id None."""
     handle = PIDDeviceHandle(hass, config_entry)
     # Force no  entity_id
     handle._get_entity_id = lambda platform, key: None
@@ -139,9 +139,9 @@ def test_get_select_various_states(
 
 def test_get_select_no_entity(monkeypatch, hass, config_entry):
     """If _get_entity_id returns None, get_select should return None."""
-    # Patch de registry zo dat er geen entity_id wordt gevonden
+    # Patch the registry so that no entity_id is found
     monkeypatch.setattr(er, "async_get", lambda hass_: DummyRegistry(None))
 
     handle = PIDDeviceHandle(hass, config_entry)
-    # Key mag willekeurig zijn, er is immers geen entity
+    # Any key will do, since there is no entity
     assert handle.get_select("nonexistent_key") is None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -17,6 +18,7 @@ from collections import deque
 from dataclasses import dataclass
 from simple_pid import PID
 import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 # Home Assistant 2026.10 replaced voluptuous with probatio, an API-compatible
 # successor, and from then on expects probatio schemas. 2026.9 already ships
@@ -57,6 +59,8 @@ ATTR_VALUE = "value"
 ATTR_PRESET = "preset"
 PRESET_OPTIONS = ["zero_start", "last_known_value", "startup_value"]
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
 SET_OUTPUT_SCHEMA = cv.make_entity_service_schema(
     {
         vol.Optional(ATTR_ENTITY_ID): cv.entity_id,
@@ -64,6 +68,23 @@ SET_OUTPUT_SCHEMA = cv.make_entity_service_schema(
         vol.Optional(ATTR_PRESET): vol.In(PRESET_OPTIONS),
     }
 )
+
+
+# What a switch counts as while its entity is missing or unavailable.
+SWITCH_DEFAULTS = {"proportional_on_measurement": False}
+
+
+def _to_float(state: str) -> float | None:
+    """Return a state as a finite number, or None.
+
+    float() also accepts "nan" and "inf". One such value in the integral
+    makes every following output nan, until the entry is reloaded.
+    """
+    try:
+        value = float(state)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
 
 
 @dataclass
@@ -114,6 +135,8 @@ class PIDDeviceHandle:
         self.sample_time_history: deque[float | None] = deque(maxlen=10)
         self.last_update_timestamp: float | None = None
         self.last_measured_sample_time: float | None = None
+        # The previous update failed, so time has passed without control.
+        self.interrupted: bool = False
 
     def _get_entity_id(self, platform: str, key: str) -> str | None:
         """Lookup the real entity_id in the registry by unique_id == '<entry_id>_<key>'."""
@@ -132,12 +155,12 @@ class PIDDeviceHandle:
         state = self.hass.states.get(entity_id)
         _LOGGER.debug("get_number(%s) → %s = %s", key, entity_id, state and state.state)
         if state and state.state not in ("unknown", "unavailable"):
-            try:
-                return float(state.state)
-            except ValueError:
+            value = _to_float(state.state)
+            if value is None:
                 _LOGGER.error(
                     "Could not parse state '%s' of %s as float", state.state, entity_id
                 )
+            return value
         return None
 
     def get_select(self, key: str) -> str | None:
@@ -149,32 +172,103 @@ class PIDDeviceHandle:
         _LOGGER.debug("get_select(%s) → %s = %s", key, entity_id, state and state.state)
 
         if state and state.state not in ("unknown", "unavailable"):
-            return str(state.state)  # Selects geven strings terug, geen conversie nodig
+            return str(state.state)
 
         return None
 
     def get_switch(self, key: str) -> bool:
-        """Return True/False of switch entity, default True if missing."""
+        """Return the state of a switch entity, or its default if missing."""
+        default = SWITCH_DEFAULTS.get(key, True)
         entity_id = self._get_entity_id("switch", key)
         if not entity_id:
-            return True
+            return default
         state = self.hass.states.get(entity_id)
         _LOGGER.debug("get_switch(%s) → %s = %s", key, entity_id, state and state.state)
         if state and state.state not in ("unknown", "unavailable"):
             return bool(state.state == "on")
-        return True
+        return default
 
     def get_input_sensor_value(self) -> float | None:
         """Return the input value from configured sensor."""
         state = self.hass.states.get(self.sensor_entity_id)
         if state and state.state not in ("unknown", "unavailable"):
-            try:
-                return float(state.state)
-            except ValueError:
+            value = _to_float(state.state)
+            if value is None:
                 _LOGGER.warning(
-                    f"Sensor {self.sensor_entity_id} invalid value. PID-calculation skipped."
+                    "Sensor %s has the invalid value '%s'. PID calculation skipped",
+                    self.sensor_entity_id,
+                    state.state,
                 )
+            return value
         return None
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the action; it must exist while no controller is loaded."""
+
+    async def async_set_output(call: ServiceCall) -> None:
+        entity_id: str | list[str] | None = call.data.get(ATTR_ENTITY_ID)
+        if entity_id is None:
+            raise HomeAssistantError("entity_id is required")
+        if isinstance(entity_id, list):
+            if len(entity_id) != 1:
+                raise HomeAssistantError("Exactly one entity_id is required")
+            entity_id = entity_id[0]
+        preset: str | None = call.data.get(ATTR_PRESET)
+        value: float | None = call.data.get(ATTR_VALUE)
+
+        ent = er.async_get(hass).async_get(entity_id)
+        if ent is None or ent.config_entry_id is None or ent.platform != DOMAIN:
+            raise HomeAssistantError(f"{entity_id} is not a PID controller output")
+        config_entry = hass.config_entries.async_get_entry(ent.config_entry_id)
+        # Not every unloaded entry has the attribute at all.
+        data: MyData | None = getattr(config_entry, "runtime_data", None)
+        if data is None or data.coordinator is None:
+            raise HomeAssistantError("PID controller not loaded")
+        dev_handle = data.handle
+        coordinator = data.coordinator
+        out_min = dev_handle.get_number("output_min")
+        out_max = dev_handle.get_number("output_max")
+        if out_min is None or out_max is None:
+            raise HomeAssistantError("Output Min or Output Max not available")
+
+        target: float
+        if value is not None and preset is None:
+            # Written this way round so that NaN is rejected as well.
+            if not out_min <= value <= out_max:
+                raise HomeAssistantError(
+                    f"Value {value} out of range {out_min}-{out_max}"
+                )
+            target = value
+        elif preset is not None and value is None:
+            if preset == "zero_start":
+                target = 0.0
+            elif preset == "last_known_value":
+                target = dev_handle.last_known_output or 0.0
+            else:
+                target = dev_handle.get_number("starting_output") or 0.0
+            target = max(out_min, min(out_max, target))
+        else:
+            raise HomeAssistantError("Either preset or value required")
+
+        dev_handle.last_known_output = target
+        if dev_handle.pid.auto_mode:
+            dev_handle.pid.set_auto_mode(False)
+            dev_handle.pid.set_auto_mode(True, target)
+            coordinator.async_set_updated_data(target)
+            await coordinator.async_request_refresh()
+        else:
+            coordinator.async_set_updated_data(target)
+            # Update the internal PID output when in manual mode so that
+            # future calls to the controller return the newly set target.
+            # simple_pid exposes no public setter for this, hence the
+            # private attribute.
+            dev_handle.pid._last_output = target  # type: ignore[attr-defined]
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_OUTPUT, async_set_output, schema=SET_OUTPUT_SCHEMA
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -191,78 +285,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     handle = PIDDeviceHandle(hass, entry)
     entry.runtime_data = MyData(handle=handle)
 
-    if not hass.services.has_service(DOMAIN, SERVICE_SET_OUTPUT):
-
-        async def async_set_output(call: ServiceCall) -> None:
-            entity_id: str | list[str] | None = call.data.get(ATTR_ENTITY_ID)
-            if entity_id is None:
-                raise HomeAssistantError("entity_id is required")
-            if isinstance(entity_id, list):
-                if len(entity_id) != 1:
-                    raise HomeAssistantError("Exactly one entity_id is required")
-                entity_id = entity_id[0]
-            preset: str | None = call.data.get(ATTR_PRESET)
-            value: float | None = call.data.get(ATTR_VALUE)
-
-            registry = er.async_get(hass)
-            ent = registry.async_get(entity_id)
-            if ent is None or ent.config_entry_id is None:
-                raise HomeAssistantError(f"Unknown entity {entity_id}")
-            config_entry = hass.config_entries.async_get_entry(ent.config_entry_id)
-            if config_entry is None or config_entry.runtime_data is None:
-                raise HomeAssistantError("PID controller not loaded")
-            dev_handle: PIDDeviceHandle = config_entry.runtime_data.handle
-            out_min = dev_handle.get_number("output_min") or 0.0
-            out_max = dev_handle.get_number("output_max") or 0.0
-
-            if (preset is None and value is None) or (
-                preset is not None and value is not None
-            ):
-                raise HomeAssistantError("Either preset or value required")
-
-            target: float
-            if preset is not None:
-                if preset == "zero_start":
-                    target = 0.0
-                elif preset == "last_known_value":
-                    target = dev_handle.last_known_output or 0.0
-                elif preset == "startup_value":
-                    target = dev_handle.get_number("starting_output") or 0.0
-                else:
-                    raise HomeAssistantError("Invalid preset")
-            else:
-                if value is None:
-                    raise HomeAssistantError("Value required")
-                target = value
-                if target < out_min or target > out_max:
-                    raise HomeAssistantError(
-                        f"Value {target} out of range {out_min}-{out_max}"
-                    )
-
-            dev_handle.last_known_output = target
-            coordinator: PIDDataCoordinator | None = (
-                config_entry.runtime_data.coordinator
-            )
-            if coordinator is None:
-                raise HomeAssistantError("PID controller not loaded")
-            if dev_handle.pid.auto_mode:
-                dev_handle.pid.set_auto_mode(False)
-                dev_handle.pid.set_auto_mode(True, target)
-                coordinator.async_set_updated_data(target)
-                await coordinator.async_request_refresh()
-            else:
-                coordinator.async_set_updated_data(target)
-                # Update the internal PID output when in manual mode so that
-                # future calls to the controller return the newly set target.
-                # simple_pid exposes no public setter for this, hence the
-                # private attribute.
-                dev_handle.pid._last_output = target  # type: ignore[attr-defined]
-
-        hass.services.async_register(
-            DOMAIN, SERVICE_SET_OUTPUT, async_set_output, schema=SET_OUTPUT_SCHEMA
-        )
-
-    # register updatelistener for optionsflow
+    # Reload when the options change
     entry.async_on_unload(entry.add_update_listener(_async_update_options_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -272,10 +295,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        # reset runtime_data zodat tests slagen
         entry.runtime_data = None
-        if not hass.config_entries.async_entries(DOMAIN):
-            hass.services.async_remove(DOMAIN, SERVICE_SET_OUTPUT)
     return unload_ok
 
 
