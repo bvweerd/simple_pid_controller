@@ -20,7 +20,7 @@ async def test_pid_start_modes(hass, config_entry):
     results = {}
 
     for start_mode in ["Zero start", "Startup value", "Last known value"]:
-        # reset de PID state per iteratie
+        # reset the PID state for each iteration
         handle = config_entry.runtime_data.handle
         handle.pid.set_auto_mode(False)
         handle.last_known_output = 80.0
@@ -56,7 +56,7 @@ async def test_pid_start_modes(hass, config_entry):
         results[start_mode] = output
         print(f"{start_mode} → output: {output:.2f}")
 
-    # Check relatieve rangorde
+    # Check the relative order
     assert (
         results["Last known value"] > results["Startup value"] > results["Zero start"]
     )

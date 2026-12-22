@@ -314,14 +314,14 @@ async def test_async_added_to_hass_restores_last_known_output(
     # Disable the coordinator's periodic scheduling to avoid lingering timers in the test
     monkeypatch.setattr(PIDDataCoordinator, "_schedule_refresh", lambda self, *_: None)
 
-    # Maak een coordinator aan (update interval is verder niet relevant voor deze test)
+    # Create a coordinator (its update interval does not matter for this test)
     coordinator = PIDDataCoordinator(
         hass, config_entry.entry_id, lambda: None, interval=1
     )
     sensor = PIDOutputSensor(hass, config_entry, coordinator)
     sensor.handle = handle
 
-    # Simuleer het terughalen van de laatst bekende staat
+    # Simulate restoring the last known state
     async def fake_get_last_state():
         if restored_state is None:
             return None
@@ -329,10 +329,10 @@ async def test_async_added_to_hass_restores_last_known_output(
 
     monkeypatch.setattr(sensor, "async_get_last_state", fake_get_last_state)
 
-    # Act: roep de restore-hook aan
+    # Act: call the restore hook
     await sensor.async_added_to_hass()
 
-    # Assert: handle.last_known_output is juist ingesteld
+    # Assert: handle.last_known_output is set correctly
     assert handle.last_known_output == expected_last_known
 
 
