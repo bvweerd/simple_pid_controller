@@ -43,7 +43,7 @@ The ranges default to 0–100. Change them, the input entity or the step size of
 | Entity | Purpose |
 |---|---|
 | `PID Output` | The calculated output (CV, *u*) |
-| `Setpoint` | Target for the input (SP, *w*) |
+| `Setpoint` | Target for the input (SP, *w*). A new controller starts with the measured value, so it does nothing until you choose a target |
 | `Kp`, `Ki`, `Kd` | Gains. Use negative gains when a higher output lowers the input, as with cooling |
 | `Output Min`, `Output Max` | Limits of the output |
 | `Sample Time` | Seconds between calculations, 10 by default |

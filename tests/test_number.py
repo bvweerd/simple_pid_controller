@@ -234,3 +234,35 @@ async def test_sample_time_allows_long_intervals(hass, config_entry):
     num.async_write_ha_state = lambda: None
     await num.async_set_native_value(6000.0)
     assert num.native_value == 6000.0
+
+
+@pytest.mark.parametrize(
+    "measured, expected", [("20.5", 20.5), ("-7", 0.0), ("250", 100.0)]
+)
+async def test_new_controller_targets_what_it_measures(
+    hass, config_entry, measured, expected
+):
+    """Without a stored setpoint the controller has no error to act on."""
+    hass.states.async_set("sensor.test_input", measured)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(f"number.{config_entry.entry_id}_setpoint")
+    assert float(state.state) == expected
+
+
+async def test_stored_setpoint_wins_over_the_measurement(
+    hass, config_entry, monkeypatch
+):
+    """An existing controller keeps the setpoint of its user."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    desc = next(d for d in CONTROL_NUMBER_ENTITIES if d["key"] == "setpoint")
+    num = ControlParameterNumber(hass, config_entry, desc)
+
+    async def stored():
+        return type("Last", (), {"native_value": 60.0})
+
+    monkeypatch.setattr(num, "async_get_last_number_data", stored)
+    await num.async_added_to_hass()
+    assert num.native_value == 60.0

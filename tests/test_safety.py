@@ -60,6 +60,7 @@ async def test_outage_does_not_wind_up_the_integral(hass, config_entry):
     pid = config_entry.runtime_data.handle.pid
     clock = [1000.0]
     pid.time_fn = lambda: clock[0]
+    await _set_number(hass, "setpoint", 50.0)
     await _set_number(hass, "kd", 1.0)
     await _refresh(hass, config_entry)
     clock[0] += 10
@@ -84,6 +85,7 @@ async def test_missing_limit_stops_instead_of_running_unlimited(hass, config_ent
 
 async def test_output_stays_within_limits_without_windup_protection(hass, config_entry):
     await _switch(hass, "windup_protection", False)
+    await _set_number(hass, "setpoint", 50.0)
     await _set_number(hass, "kp", 100.0)
     coordinator = await _refresh(hass, config_entry)
     assert coordinator.data == 100.0

@@ -257,6 +257,17 @@ class ControlParameterNumber(BasePIDEntity, RestoreNumber):
                 self._attr_native_value = self._attr_native_max_value
             else:
                 self._attr_native_value = last.native_value
+        elif (
+            self._key == "setpoint"
+            and (measured := self._handle.get_input_sensor_value()) is not None
+        ):
+            # A new controller starts without an error: nobody chose a target
+            # yet, and Auto Mode is on. The middle of the range would steer a
+            # heater of a 20 °C room towards 50 at once.
+            self._attr_native_value = min(
+                max(measured, self._attr_native_min_value),
+                self._attr_native_max_value,
+            )
 
     @property
     def native_value(self) -> float | None:
