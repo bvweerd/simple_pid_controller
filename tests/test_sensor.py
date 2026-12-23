@@ -59,6 +59,13 @@ async def test_pid_output_and_contributions_update(hass, config_entry):
 @pytest.mark.asyncio
 async def test_pid_contribution_native_value_rounding_and_none(hass, config_entry):
     """Test that PIDContributionSensor.native_value rounds correctly and returns None for unknown key."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": f"number.{config_entry.entry_id.lower()}_setpoint", "value": 50},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
     handle = config_entry.runtime_data.handle
     # Provide known contributions
     handle.last_contributions = (0.1234, 1.9876, 2.5555, 3.3789)
